@@ -21,7 +21,7 @@ jobs:
 
       - name: Clone kernel source and Linaro 6.3.1 toolchain
         run: |
-          git clone --depth 1 --branch rg351 https://github.com/christianhaitian/linux.git linux-src
+          git clone --depth 1 --recurse-submodules --shallow-submodules --branch rg351 https://github.com/christianhaitian/linux.git linux-src
           git clone --depth 1 --branch develop-11.0 https://github.com/rockchip-toybrick/gcc-linaro-6.3.1-2017.05-x86_64_aarch64-linux-gnu.git toolchain
 
       - name: Apply KERNEL/drivers overrides
