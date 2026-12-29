@@ -205,3 +205,27 @@ CONFIG_USB_CONFIGFS_F_HID=y
 CONFIG_CONFIGFS_FS=y
 # CONFIG_USB_MASS_STORAGE is not set
 ```
+
+
+## Change 3: Joystick Phantom Input Suppression (credit to lcdyk / ArkOS4Clone)
+
+**File modified:** `drivers/input/joystick/odroidgo3-joypad.c`
+
+**Mechanism:** Four layered mitigations ported from `lcdyk0517/arkos.bsp.4.4` (`odroidgo3-joypad`) to suppress floating/unplugged joystick phantom inputs and SARADC crosstalk while preserving all `dArkOSen` / `christianhaitian` features (`turn-absr`, PWM rumble, existing sysfs attributes):
+
+1. **AMUX settling time:** `joypad_amux_select()` waits `usleep_range(10, 20)` (up from `1–2 µs`) after switching multiplexer channels so floating/unplugged lines settle before sampling.
+2. **3-sample median filter:** `joypad_adc_read()` takes 3 SARADC readings spaced `5–10 µs` apart, sorts them, and returns the median value alongside an explicit `int` error code.
+3. **50-sample open calibration:** `joypad_open()` averages 50 samples (`1–2 ms` apart) per axis for `adc->cal` and initializes `reported = 0`, `prev = 0`.
+4. **Glitch / max-step filter (`joypad_axis_filter`):** Drops isolated single-sample spikes where both `abs(sample - adc->reported) > max_step` and `abs(sample - adc->prev) > max_step`, holding `adc->reported` instead. Continuous real joystick movement passes through immediately.
+
+**Configuration precedence for `bt_adc_max_step`:**
+1. Kernel cmdline (`boot.ini`): `button-adc-max-step=<N>` (`0` disables filtering)
+2. Device Tree (`dtb`): `button-adc-max-step = <N>;`
+3. Default fallback: `225` (`ADC_MAX_STEP_DEFAULT`) — matches ArkOS4Clone's RK3326 DTS tuning without requiring `.dtb` edits
+4. Runtime sysfs override: `/sys/devices/platform/odroidgo3_joypad/adc_max_step` (read/write integer `>= 0`)
+
+**Complete stick disable (`skip_absl` / `skip_absr`) for joystick-removed builds (R36S V12 Panel 4):**
+- Kernel cmdline (`boot.ini`): `skip-absl=1` (left stick, channels 2–3), `skip-absr=1` (right stick, channels 0–1); `0` overrides DTB
+- Device Tree (`dtb`): `skip-absl;` and/or `skip-absr;` on `/odroidgo3-joypad`
+- Runtime sysfs: `/sys/devices/platform/odroidgo3_joypad/skip_absl` and `skip_absr` (`0`/`1`; setting `1` zeroes and syncs the stick axes immediately)
+- When enabled, `joypad_open()` and `joypad_adc_check()` skip all SARADC/AMUX reads for the disabled stick and report `0`, eliminating 100% of floating-pin phantom input.

@@ -1,0 +1,73 @@
+name: Build dArkOSen 4.4 Kernel
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-kernel:
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Checkout dArkOSen-R36S
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            bc bison build-essential flex gcc git kmod \
+            libncurses5-dev libssl-dev lzop u-boot-tools \
+            device-tree-compiler cpio
+
+      - name: Clone kernel source and Linaro 6.3.1 toolchain
+        run: |
+          git clone --depth 1 --branch rg351 https://github.com/christianhaitian/linux.git linux-src
+          git clone --depth 1 --branch develop-11.0 https://github.com/rockchip-toybrick/gcc-linaro-6.3.1-2017.05-x86_64_aarch64-linux-gnu.git toolchain
+
+      - name: Apply KERNEL/drivers overrides
+        run: |
+          cp -rv KERNEL/drivers/* linux-src/drivers/
+
+      - name: Configure kernel (rg351p_tweaked_defconfig + USB gadget mass storage)
+        working-directory: linux-src
+        run: |
+          make ARCH=arm64 rg351p_tweaked_defconfig
+          ./scripts/config --enable USB_F_MASS_STORAGE
+          ./scripts/config --enable USB_CONFIGFS
+          ./scripts/config --enable USB_CONFIGFS_SERIAL
+          ./scripts/config --enable USB_CONFIGFS_ECM
+          ./scripts/config --enable USB_CONFIGFS_ECM_SUBSET
+          ./scripts/config --enable USB_CONFIGFS_MASS_STORAGE
+          ./scripts/config --enable USB_CONFIGFS_RNDIS
+          ./scripts/config --enable USB_CONFIGFS_EEM
+          ./scripts/config --enable USB_CONFIGFS_F_HID
+          ./scripts/config --enable CONFIGFS_FS
+          ./scripts/config --disable USB_MASS_STORAGE
+          make ARCH=arm64 CROSS_COMPILE="${{ github.workspace }}/toolchain/bin/aarch64-linux-gnu-" olddefconfig
+
+      - name: Build Image and modules
+        working-directory: linux-src
+        run: |
+          make -j"$(nproc)" ARCH=arm64 CROSS_COMPILE="${{ github.workspace }}/toolchain/bin/aarch64-linux-gnu-" Image modules
+          mkdir -p "${{ github.workspace }}/out/modules"
+          make ARCH=arm64 CROSS_COMPILE="${{ github.workspace }}/toolchain/bin/aarch64-linux-gnu-" INSTALL_MOD_PATH="${{ github.workspace }}/out/modules" modules_install
+
+      - name: Package boot files (R36S-V12 Panel 4 with skip-absl/skip-absr DTB patch)
+        run: |
+          mkdir -p out/boot
+          cp linux-src/arch/arm64/boot/Image out/boot/Image
+          cp "boot/dtb/r36s/R36S-V12 2023-08-18 Panel 4/rk3326-r36s-linux.dtb" out/boot/rk3326-r36s-linux.dtb
+          cp "boot/dtb/r36s/R36S-V12 2023-08-18 Panel 4/rg351mp-uboot.dtb" out/boot/rg351mp-uboot.dtb
+          cp "boot/dtb/r36s/R36S-V12 2023-08-18 Panel 4/boot.ini" out/boot/boot.ini
+          fdtput -t x out/boot/rk3326-r36s-linux.dtb /odroidgo3-joypad skip-absl
+          fdtput -t x out/boot/rk3326-r36s-linux.dtb /odroidgo3-joypad skip-absr
+          fdtput -t u out/boot/rk3326-r36s-linux.dtb /odroidgo3-joypad button-adc-max-step 225
+          dtc -I dtb -O dts out/boot/rk3326-r36s-linux.dtb | grep -A30 "odroidgo3-joypad"
+
+      - name: Upload R36S-V12 Panel 4 kernel and boot artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: darkosen-r36s-v12-p4-kernel
+          path: |
+            out/boot/
+            out/modules/lib/modules/
