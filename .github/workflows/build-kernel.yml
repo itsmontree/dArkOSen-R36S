@@ -3,6 +3,9 @@ name: Build dArkOSen 4.4 Kernel
 on:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-kernel:
     runs-on: ubuntu-22.04
@@ -17,7 +20,7 @@ jobs:
           sudo apt-get install -y \
             bc bison build-essential flex gcc git kmod \
             libncurses5-dev libssl-dev lzop u-boot-tools \
-            device-tree-compiler cpio
+            device-tree-compiler cpio zip
 
       - name: Clone kernel source and Linaro 6.3.1 toolchain
         run: |
@@ -51,10 +54,11 @@ jobs:
           make -j"$(nproc)" ARCH=arm64 CROSS_COMPILE="${{ github.workspace }}/toolchain/bin/aarch64-linux-gnu-" Image modules
           mkdir -p "${{ github.workspace }}/out/modules"
           make ARCH=arm64 CROSS_COMPILE="${{ github.workspace }}/toolchain/bin/aarch64-linux-gnu-" INSTALL_MOD_PATH="${{ github.workspace }}/out/modules" modules_install
+          rm -rf "${{ github.workspace }}/out/modules/lib/modules"/*/build "${{ github.workspace }}/out/modules/lib/modules"/*/source
 
       - name: Package boot files (R36S-V12 Panel 4 with skip-absl/skip-absr DTB patch)
         run: |
-          mkdir -p out/boot
+          mkdir -p out/boot out/release
           cp linux-src/arch/arm64/boot/Image out/boot/Image
           cp "boot/dtb/r36s/R36S-V12 2023-08-18 Panel 4/rk3326-r36s-linux.dtb" out/boot/rk3326-r36s-linux.dtb
           cp "boot/dtb/r36s/R36S-V12 2023-08-18 Panel 4/rg351mp-uboot.dtb" out/boot/rg351mp-uboot.dtb
@@ -63,6 +67,22 @@ jobs:
           fdtput -t x out/boot/rk3326-r36s-linux.dtb /odroidgo3-joypad skip-absr
           fdtput -t u out/boot/rk3326-r36s-linux.dtb /odroidgo3-joypad button-adc-max-step 225
           dtc -I dtb -O dts out/boot/rk3326-r36s-linux.dtb | grep -A30 "odroidgo3-joypad"
+          (cd out/boot && zip -9 "${{ github.workspace }}/out/release/r36s-v12-p4-boot.zip" Image rk3326-r36s-linux.dtb rg351mp-uboot.dtb boot.ini)
+          tar czf out/release/r36s-v12-p4-modules.tar.gz -C out/modules/lib modules
+
+      - name: Publish public GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="r36s-v12-p4-latest"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" out/release/r36s-v12-p4-boot.zip out/release/r36s-v12-p4-modules.tar.gz --clobber
+          else
+            gh release create "$TAG" out/release/r36s-v12-p4-boot.zip out/release/r36s-v12-p4-modules.tar.gz \
+              --title "dArkOSen R36S-V12 Panel 4 Kernel (No Joystick)" \
+              --notes "Auto-built 4.4 kernel + DTB (skip-absl, skip-absr, button-adc-max-step=225) for R36S-V12 Panel 4." \
+              --latest
+          fi
 
       - name: Upload R36S-V12 Panel 4 kernel and boot artifact
         uses: actions/upload-artifact@v4
